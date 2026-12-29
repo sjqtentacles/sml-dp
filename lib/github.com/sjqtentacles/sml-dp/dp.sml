@@ -7,6 +7,8 @@
 structure Dp :> DP =
 struct
 
+  exception Invalid of string
+
   (* ---------------------------------------------------------------- *)
   (* 0/1 knapsack                                                      *)
   (* ---------------------------------------------------------------- *)
@@ -14,6 +16,8 @@ struct
     let
       val arr = Vector.fromList items
       val n = Vector.length arr
+      val () = if List.exists (fn (w, _) => w < 0) items
+               then raise Invalid "knapsack: negative item weight" else ()
       val cap = if capacity < 0 then 0 else capacity
       (* dp.(i).(w): best value using the first i items within weight w *)
       val dp = Array.tabulate (n + 1, fn _ => Array.array (cap + 1, 0))
@@ -114,11 +118,13 @@ struct
         val r = Array.sub (dp, amount)
       in if r >= inf then NONE else SOME r end
 
-  fun coinChangeCount coins amount =
+  (* The counts are IntInf.int throughout: they can outgrow a 32-bit int, even
+     at an amount below the target whose own count is small. *)
+  fun coinChangeCountInf coins amount : IntInf.int =
     if amount < 0 then 0
     else
       let
-        val ways = Array.array (amount + 1, 0)
+        val ways = Array.array (amount + 1, 0 : IntInf.int)
         val () = Array.update (ways, 0, 1)
         fun useCoin c =
           if c <= 0 then ()
@@ -128,15 +134,23 @@ struct
                   else (Array.update (ways, a, Array.sub (ways, a) + Array.sub (ways, a - c));
                         fill (a + 1))
             in fill c end
-        val () = List.app useCoin coins
+        (* a denomination listed twice is still one kind of coin *)
+        fun distinct ([], seen) = List.rev seen
+          | distinct (c :: cs, seen) =
+              distinct (cs, if List.exists (fn s => s = c) seen then seen else c :: seen)
+        val () = List.app useCoin (distinct (coins, []))
       in Array.sub (ways, amount) end
+
+  fun coinChangeCount coins amount = IntInf.toInt (coinChangeCountInf coins amount)
 
   (* ---------------------------------------------------------------- *)
   (* Matrix-chain multiplication                                       *)
   (* ---------------------------------------------------------------- *)
-  fun matrixChain dims =
+  (* Costs are IntInf.int: a split that is not the best one can cost more than
+     a 32-bit int holds even when the minimum fits. *)
+  fun matrixChainInf dims : IntInf.int =
     let
-      val p = Vector.fromList dims
+      val p = Vector.fromList (List.map IntInf.fromInt dims)
       val len = Vector.length p
       val n = len - 1   (* number of matrices *)
     in
@@ -144,7 +158,7 @@ struct
       else
         let
           (* m.(i).(j) for 1<=i<=j<=n, min cost to multiply Ai..Aj *)
-          val m = Array.tabulate (n + 1, fn _ => Array.array (n + 1, 0))
+          val m = Array.tabulate (n + 1, fn _ => Array.array (n + 1, 0 : IntInf.int))
           fun cell i j = Array.sub (Array.sub (m, i), j)
           fun setCell i j v = Array.update (Array.sub (m, i), j, v)
           fun byLen l =
@@ -156,18 +170,19 @@ struct
                   else
                     let
                       val j = i + l - 1
+                      fun cost k =
+                        cell i k + cell (k + 1) j
+                        + Vector.sub (p, i - 1) * Vector.sub (p, k) * Vector.sub (p, j)
                       fun split (k, best) =
                         if k >= j then best
-                        else
-                          let
-                            val cost = cell i k + cell (k + 1) j
-                                       + Vector.sub (p, i - 1) * Vector.sub (p, k) * Vector.sub (p, j)
-                          in split (k + 1, Int.min (best, cost)) end
-                    in setCell i j (split (i, valOf Int.maxInt)); byStart (i + 1) end
+                        else split (k + 1, IntInf.min (best, cost k))
+                    in setCell i j (split (i + 1, cost i)); byStart (i + 1) end
               in byStart 1; byLen (l + 1) end
           val () = byLen 2
         in cell 1 n end
     end
+
+  fun matrixChain dims = IntInf.toInt (matrixChainInf dims)
 
   (* ---------------------------------------------------------------- *)
   (* (Weighted) interval scheduling                                    *)
@@ -184,11 +199,19 @@ struct
     in case xs of [] => [] | [x] => [x]
                 | _ => let val (a, b) = split xs in merge (mergeSort cmp a, mergeSort cmp b) end end
 
+  (* Order by finish, then start. The second key matters for a zero-length
+     interval [f, f): it is compatible with one that finishes at f, but only an
+     order that puts it after that one lets the scans below see so. *)
+  fun byFinish ((s1, f1), (s2, f2)) =
+    case Int.compare (f1, f2) of
+        EQUAL => Int.compare (s1, s2)
+      | order => order
+
   fun weightedIntervalSchedule (intervals : { start : int, finish : int, weight : int } list) =
     let
       val sorted = mergeSort
                      (fn (x : { start : int, finish : int, weight : int }, y) =>
-                        Int.compare (#finish x, #finish y))
+                        byFinish ((#start x, #finish x), (#start y, #finish y)))
                      intervals
       val a = Vector.fromList sorted
       val n = Vector.length a
@@ -217,7 +240,7 @@ struct
 
   fun maxNonOverlapping intervals =
     let
-      val sorted = mergeSort (fn ((_, f1), (_, f2)) => Int.compare (f1, f2)) intervals
+      val sorted = mergeSort byFinish intervals
       fun go ([], _, c) = c
         | go ((s, f) :: rest, lastFinish, c) =
             if s >= lastFinish then go (rest, f, c + 1)

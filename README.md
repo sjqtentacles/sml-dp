@@ -7,16 +7,20 @@ increasing subsequence, coin change (fewest coins and number of ways),
 matrix-chain multiplication, and (weighted) interval scheduling.
 
 No dependencies, no FFI, no threads, no clock, no randomness: the same inputs
-always produce the same outputs under **MLton** and **Poly/ML**. All values are
-the default `int`; indices are 0-based.
+always produce the same outputs under **MLton** and **Poly/ML**, as long as the
+result fits the default `int` (32 bits on MLton, 63 on Poly/ML). A larger result
+raises `Overflow`; `coinChangeCountInf` and `matrixChainInf` return `IntInf.int`
+instead. Indices are 0-based.
 
 - **`knapsack` / `knapsackItems`** — 0/1 knapsack, value only or with the
   chosen item indices.
 - **`lis` / `lisSeq`** — longest strictly-increasing subsequence: its length
   and one actual subsequence.
 - **`coinChangeMin` / `coinChangeCount`** — fewest coins (or `NONE`) and the
-  number of distinct coin multisets for a target.
-- **`matrixChain`** — minimum scalar multiplications for a matrix product.
+  number of distinct coin multisets for a target (`coinChangeCountInf` for
+  counts that do not fit an `int`).
+- **`matrixChain`** — minimum scalar multiplications for a matrix product
+  (`matrixChainInf` for costs that do not fit an `int`).
 - **`weightedIntervalSchedule` / `maxNonOverlapping`** — interval scheduling
   DPs (max weight, and max count).
 
@@ -32,6 +36,7 @@ duplicated here.
 
 ```sml
 structure Dp : sig
+  exception Invalid of string
   val knapsack      : { capacity : int, items : (int * int) list } -> int
   val knapsackItems : { capacity : int, items : (int * int) list }
                       -> { value : int, chosen : int list }
@@ -39,13 +44,16 @@ structure Dp : sig
   val lisSeq : int list -> int list
   val coinChangeMin   : int list -> int -> int option
   val coinChangeCount : int list -> int -> int
-  val matrixChain : int list -> int
+  val coinChangeCountInf : int list -> int -> IntInf.int
+  val matrixChain    : int list -> int
+  val matrixChainInf : int list -> IntInf.int
   val weightedIntervalSchedule : { start : int, finish : int, weight : int } list -> int
   val maxNonOverlapping : (int * int) list -> int
 end
 ```
 
-Knapsack `items` are `(weight, value)` pairs; intervals are half-open
+Knapsack `items` are `(weight, value)` pairs, and a negative weight raises
+`Invalid`; intervals are half-open
 `[start, finish)`, so two are compatible iff one's finish `<=` the other's
 start. `matrixChain dims` takes dimensions `p0..pn` for matrices `A1..An` with
 `Ai : p(i-1) x p(i)`.
@@ -124,14 +132,14 @@ examples/
   demo.sml       toolkit walkthrough
 test/
   harness.sml    shared assertion harness
-  test.sml       textbook reference vectors + properties (69 checks)
+  test.sml       textbook reference vectors + properties (91 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-69 deterministic checks against canonical textbook instances: knapsack
+91 deterministic checks against canonical textbook instances: knapsack
 capacity 50 over `[(10,60),(20,100),(30,120)]` → 220 (items `[1,2]`); LIS of
 `[10,9,2,5,3,7,101,18]` → 4 (`[2,5,7,101]`); `coinChangeMin [1,2,5] 11` → 3;
 `coinChangeCount [1,2,5] 5` → 4; `matrixChain [40,20,30,10,30]` → 26000; plus
